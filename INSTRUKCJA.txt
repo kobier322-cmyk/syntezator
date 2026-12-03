@@ -1,0 +1,24 @@
+CZYTNIK TEKSTU TV — instrukcja
+
+To jest instalowalna aplikacja internetowa (PWA), przygotowana dla Androida / Samsung Galaxy A56.
+
+WAŻNE:
+- To nie jest natywny plik APK. Aplikację uruchamia się przez Chrome po udostępnieniu jej pod bezpiecznym adresem HTTPS.
+- Samo rozpakowanie ZIP na telefonie i otwarcie pliku index.html nie wystarczy do dostępu do kamery, ponieważ przeglądarka wymaga bezpiecznego kontekstu (HTTPS lub localhost).
+- Do pierwszego rozpoznawania tekstu potrzebny jest internet, aby pobrać Tesseract.js i modele językowe polski/angielski.
+- Głos polski zależy od głosów zainstalowanych w Androidzie.
+
+INSTALACJA:
+1. Udostępnij zawartość tego folderu na hostingu HTTPS (np. własny serwer WWW).
+2. Otwórz adres index.html w Google Chrome na Samsungu.
+3. Wybierz menu Chrome (⋮) > „Zainstaluj aplikację” lub „Dodaj do ekranu głównego”.
+4. Zezwól na dostęp do kamery.
+5. Naciśnij „Uruchom kamerę”, skieruj ją na telewizor i naciśnij „Czytaj”.
+
+FUNKCJE:
+- OCR z obrazu kamery co ok. 2 sekundy.
+- Dopisywanie nowych linijek i filtrowanie podobnych powtórzeń.
+- Bufor rozpoznanego tekstu, polska synteza mowy, pauza/wznawianie, regulacja szybkości.
+
+OGRANICZENIE:
+Przy dynamicznym przewijaniu, zmianie układu lub słabej jakości obrazu OCR może pominąć fragment albo scalić linie. To prototyp; nie gwarantuje bezbłędnego odczytu każdego przewijanego tekstu.

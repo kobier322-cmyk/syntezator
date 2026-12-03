@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101827">
+<link rel="manifest" href="manifest.json">
+<title>Czytnik tekstu TV</title>
+<style>
+:root{color-scheme:dark;--bg:#101827;--panel:#1b293d;--accent:#65d6ad;--muted:#a9b8cb}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f5f7fb;font:16px system-ui,sans-serif}
+main{max-width:760px;margin:auto;padding:16px;padding-bottom:36px}
+h1{font-size:25px;margin:6px 0 4px}.sub{color:var(--muted);font-size:14px;margin:0 0 16px}
+.card{background:var(--panel);border-radius:16px;padding:14px;margin:12px 0}
+video{width:100%;max-height:42vh;background:#05080d;border-radius:12px;object-fit:contain}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+button,select,input{font:inherit;border:0;border-radius:11px;padding:12px;background:#30445f;color:white}
+button{font-weight:650;cursor:pointer}button.primary{background:var(--accent);color:#08251c}button:disabled{opacity:.45}
+label{display:block;color:var(--muted);font-size:13px;margin:10px 0 5px}
+#status{color:var(--accent);font-size:14px;min-height:22px}
+#transcript{white-space:pre-wrap;line-height:1.55;max-height:32vh;overflow:auto;background:#0d1521;padding:12px;border-radius:10px;min-height:110px}
+.small{font-size:12px;color:var(--muted);line-height:1.45}
+.controls{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.controls button{width:100%}
+input[type=range]{width:100%;padding:0}
+</style>
+</head>
+<body><main>
+<h1>📷 Czytnik tekstu TV</h1>
+<p class="sub">Rozpoznaje tekst z kamery, dopisuje nowe linijki i czyta je po polsku.</p>
+<section class="card">
+<video id="video" autoplay playsinline muted></video>
+<div class="row">
+<button class="primary" id="start">Uruchom kamerę</button>
+<button id="stop" disabled>Zatrzymaj kamerę</button>
+</div>
+<p id="status">Gotowy. Włącz kamerę i skieruj ją na tekst.</p>
+<p class="small">Wskazówka: ustaw telefon stabilnie, zadbaj o ostrość i unikaj odbić światła od telewizora.</p>
+</section>
+<section class="card">
+<div class="controls">
+<button class="primary" id="read" disabled>▶ Czytaj</button>
+<button id="pause" disabled>Ⅱ Pauza</button>
+<button id="resume" disabled>Wznów</button>
+<button id="clear">Wyczyść tekst</button>
+</div>
+<label for="voice">Głos</label><select id="voice" style="width:100%"><option value="">Automatyczny głos polski</option></select>
+<label for="speed">Szybkość czytania: <span id="speedLabel">1,0×</span></label>
+<input id="speed" type="range" min="0.65" max="1.35" step="0.05" value="1">
+</section>
+<section class="card">
+<strong>Rozpoznany tekst</strong>
+<div id="transcript" aria-live="polite">Tutaj pojawią się kolejne linijki…</div>
+<p class="small">Aplikacja zachowuje rozpoznane wcześniej linijki i filtruje powtórzenia. Przy gwałtownej zmianie obrazu lub bardzo szybkim przewijaniu niektóre słowa mogą wymagać ponownego ustawienia kamery.</p>
+</section>
+<p class="small">Pierwsze uruchomienie wymaga internetu do załadowania silnika rozpoznawania tekstu. Czytanie głosem korzysta z polskich głosów dostępnych w telefonie.</p>
+</main>
+<canvas id="canvas" hidden></canvas>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let stream=null, worker=null, scanning=false, scanTimer=null, lines=[], seen=new Set(), queue=[], speaking=false, paused=false, lastScan='';
+const norm=s=>s.toLocaleLowerCase('pl').replace(/[^\p{L}\p{N}]+/gu,' ').trim().replace(/\s+/g,' ');
+function similarity(a,b){if(a===b)return 1;if(!a||!b)return 0;let x=a.split(' '),y=b.split(' '),inter=x.filter(w=>y.includes(w)).length;return inter/Math.max(x.length,y.length)}
+function setStatus(s){$('status').textContent=s}
+function render(){ $('transcript').textContent=lines.length?lines.join('\n'):'Tutaj pojawią się kolejne linijki…'; $('transcript').scrollTop=$('transcript').scrollHeight; $('read').disabled=!lines.length; }
+function addRecognized(raw){
+  const candidates=raw.split(/\n+/).map(x=>x.replace(/\s+/g,' ').trim()).filter(x=>x.length>1);
+  let added=0;
+  for(const line of candidates){
+    const n=norm(line); if(n.length<2)continue;
+    if(seen.has(n))continue;
+    if([...seen].some(old=>similarity(old,n)>.88))continue;
+    // OCR sometimes returns a slightly extended version of an existing line.
+    const prior=lines.findIndex(x=>similarity(norm(x),n)>.72);
+    if(prior>=0){if(n.length>norm(lines[prior]).length+5)lines[prior]=line;continue;}
+    seen.add(n);lines.push(line);queue.push(line);added++;
+  }
+  if(added){render();if(!paused&&speaking)playQueue();}
+}
+async function startCamera(){
+ try{
+  if(!navigator.mediaDevices?.getUserMedia)throw new Error('Ta przeglądarka nie udostępnia kamery. Otwórz aplikację w Chrome.');
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false});
+  $('video').srcObject=stream;await $('video').play();
+  $('start').disabled=true;$('stop').disabled=false;setStatus('Kamera działa. Przygotowuję rozpoznawanie tekstu…');
+  if(!worker){worker=await Tesseract.createWorker('pol+eng',1,{logger:m=>{if(m.status==='recognizing text')setStatus('Rozpoznawanie tekstu… '+Math.round((m.progress||0)*100)+'%')}});}
+  scanning=true;setStatus('Skanuję obraz co około 2 sekundy.');scanLoop();
+ }catch(e){setStatus('Nie udało się uruchomić: '+e.message);}
+}
+async function scanLoop(){
+ if(!scanning)return;
+ if($('video').readyState>=2 && worker){
+  const c=$('canvas'),v=$('video');c.width=Math.min(v.videoWidth,1280);c.height=Math.round(c.width*v.videoHeight/v.videoWidth);
+  const ctx=c.getContext('2d');ctx.drawImage(v,0,0,c.width,c.height);
+  try{const r=await worker.recognize(c);const text=r.data.text||'';if(text.trim()!==lastScan){addRecognized(text);lastScan=text;} }catch(e){setStatus('Błąd odczytu: '+e.message);}
+ }
+ if(scanning)scanTimer=setTimeout(scanLoop,1900);
+}
+function stopCamera(){scanning=false;clearTimeout(scanTimer);if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;$('video').srcObject=null;$('start').disabled=false;$('stop').disabled=true;setStatus('Kamera zatrzymana. Tekst pozostał zapisany.');}
+function voices(){const vs=speechSynthesis.getVoices();const pl=vs.filter(v=>v.lang.toLowerCase().startsWith('pl'));$('voice').innerHTML='<option value="">Automatyczny głos polski</option>'+pl.map((v,i)=>`<option value="${i}">${v.name}</option>`).join('');$('voice')._voices=pl;}
+function playQueue(){if(paused||!speaking||speechSynthesis.speaking||!queue.length)return;const text=queue.shift(),u=new SpeechSynthesisUtterance(text);u.lang='pl-PL';u.rate=Number($('speed').value);const vs=$('voice')._voices||[];const selected=vs[Number($('voice').value)];if(selected)u.voice=selected;u.onend=()=>{if(queue.length)playQueue();else speaking=false;};u.onerror=()=>{speaking=false;};speechSynthesis.speak(u);}
+$('start').onclick=startCamera;$('stop').onclick=stopCamera;
+$('read').onclick=()=>{if(!lines.length)return;queue=lines.slice();speaking=true;paused=false;speechSynthesis.cancel();playQueue();$('pause').disabled=false;$('resume').disabled=true;};
+$('pause').onclick=()=>{paused=true;speechSynthesis.pause();$('pause').disabled=true;$('resume').disabled=false;};
+$('resume').onclick=()=>{paused=false;speechSynthesis.resume();if(!speechSynthesis.speaking)playQueue();$('pause').disabled=false;$('resume').disabled=true;};
+$('clear').onclick=()=>{speechSynthesis.cancel();lines=[];seen.clear();queue=[];speaking=false;paused=false;lastScan='';render();setStatus('Tekst wyczyszczony.');};
+$('speed').oninput=e=>$('speedLabel').textContent=Number(e.target.value).toFixed(2).replace('.',',')+'×';
+speechSynthesis.onvoiceschanged=voices;voices();render();
+if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
+</script></body></html>
